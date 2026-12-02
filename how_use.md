@@ -25,7 +25,7 @@ bash install_ipa_auto.sh
 指定文件：
 
 ```bash
-bash install_ipa_auto.sh "/path/to/app.ipa"
+bash install_ipa_auto.sh "rPlayer_VR_&_3D_Video_Player_v8_1_2_blatant.ipa"
 ```
 
 指定已连接设备（两台 Mac 均可）：
