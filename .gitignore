@@ -7,3 +7,4 @@ build/
 # Local IPA work and XcodeGen generated plist
 /.ipa_work/
 /VRPlay/Info.plist
+ipa/
