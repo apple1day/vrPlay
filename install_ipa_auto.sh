@@ -32,7 +32,8 @@ fi
 command -v xcodegen >/dev/null || fail "请先安装 XcodeGen：brew install xcodegen"
 command -v python3 >/dev/null || fail "缺少 python3"
 cd "$ROOT"
-echo "准备本机签名资源（复用已有 Bundle ID：$BUNDLE_ID）"
+# Delimit the variable before UTF-8 punctuation; parsing is locale-dependent.
+echo "准备本机签名资源（复用已有 Bundle ID：${BUNDLE_ID}）"
 xcodegen generate
 xcodebuild -project VRPlay.xcodeproj -scheme VRPlay -configuration Debug \
   -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED" \
