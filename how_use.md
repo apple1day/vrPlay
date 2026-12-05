@@ -36,13 +36,49 @@ DEVICE=xiong bash install_ipa_auto.sh
 
 原有 `bash install_ipa.sh` 仍可在已准备好 `/tmp/vrplay_build` 签名资源时使用；多 IPA 需要指定路径。旧脚本可通过 `IDENTITY` 指定与描述文件匹配的证书。
 
+## 强制刷新签名
+
+公司电脑，给 `xiong` 这台 iPhone 刷新并重新安装：
+
+```bash
+cd /Users/even/mine/anxiong/app/vrPlay
+git pull --ff-only origin main
+DEVICE=xiong bash refresh_ipa_signing.sh
+```
+
+家里电脑：
+
+```bash
+cd /Users/houjiaying/code/mac_app/vrPlay
+git pull --ff-only origin main
+DEVICE=xiong bash refresh_ipa_signing.sh
+```
+
+不指定 `DEVICE` 会列出设备并让你选择；也可以填 `devicectl` 显示的 Identifier。指定 IPA：
+
+```bash
+DEVICE=xiong bash refresh_ipa_signing.sh "rPlayer_VR_&_3D_Video_Player_v8_1_2_blatant.ipa"
+```
+
+等价入口：`DEVICE=xiong bash install_ipa_auto.sh --force-refresh`，或 `FORCE_REFRESH=1 DEVICE=xiong bash install_ipa_auto.sh`。
+
+强制流程先确认所选设备的真实 UDID，再备份并移走**指定 Team 与 Bundle ID 精确匹配的开发描述文件**，执行 Xcode `clean build` 申请签名资源，检查新描述文件包含该设备，最后重新签名并安装。会同时检查旧缓存目录和 [Xcode 16 起的新缓存目录](https://developer.apple.com/documentation/xcode-release-notes/xcode-16-release-notes)。通配描述文件可能被其他 App 共用，会保留并提示；最终仍以到期日期的比较结果判断是否延长。
+
+备份在 `~/Library/Application Support/VRPlay/SigningBackups/`，每次结束显示本次具体目录。构建、签名、安装失败或取消时自动恢复旧缓存，已有的新文件不会被覆盖；成功后旧文件继续保存在备份目录。需要手动恢复时：
+
+```bash
+python3 scripts/refresh_profiles.py restore --backup-dir "运行末尾显示的完整备份目录"
+```
+
 ## 签名到期与续期
 
 安装成功后，脚本从最终安装包的 `embedded.mobileprovision` 读取签发时间、到期时间和剩余天／小时／分钟，按当前 Mac 的本地时区显示。自动脚本还会与构建前本机缓存的同一 App 描述文件比较，明确显示到期时间已延长、未延长或提前；没有旧缓存时会说明无法比较。取消或安装失败不会输出安装成功后的有效期摘要。
 
 [Personal Team 描述文件自签发起有效七天](https://developer.apple.com/help/account/basics/about-your-developer-account/)，并非每次安装后重新计时。[Xcode 默认会复用本地满足要求的描述文件](https://developer.apple.com/help/account/provisioning-profiles/edit-download-or-delete-profiles/)，所以 `-allowProvisioningUpdates` 只是允许更新，重新签名或安装本身不会延长旧文件的 `ExpirationDate`。以末尾实际到期时间为准。
 
-需要更新时连接手机重新运行 `install_ipa_auto.sh`；只有 Xcode 取得更晚到期的描述文件并重新安装，手机上的到期时间才会延后。`install_ipa.sh` 单独运行只复用已有签名资源。两种入口都没有后台定时续期功能。
+需要主动刷新时连接手机运行 `refresh_ipa_signing.sh`；这是按 Apple 官方方法强制触发申请，**不保证 Apple 每次都签发更晚到期的描述文件**。末尾明确显示“到期时间已延长”“到期时间未延长”或“到期时间提前”；没有旧快照时说明无法比较。判断依据是实际 `ExpirationDate`，不是 `BUILD SUCCEEDED` 或 UUID 是否变化。比较对象为构建前本机缓存，不是直接读取手机里旧安装的签名。
+
+`install_ipa.sh` 单独运行只复用已有签名资源。所有入口都没有后台定时续期功能。显示日期为描述文件的有效期；证书被吊销等情况仍可能使 App 提前不可用。
 
 ## 常见问题
 

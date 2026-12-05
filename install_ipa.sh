@@ -38,7 +38,7 @@ echo "设备: $DEVICE"
 echo "Bundle ID: $BUNDLE_ID"
 echo "仅安装可信且有授权的 IPA；同一 Bundle ID 可能覆盖现有应用并继承数据。请先备份。"
 read -r -p "是否继续 (yes/no)？" CONFIRM
-case "$CONFIRM" in yes|YES|Yes|y|Y) ;; *) exit 0 ;; esac
+case "$CONFIRM" in yes|YES|Yes|y|Y) ;; *) echo "已取消安装。"; exit 130 ;; esac
 WORK="$(mktemp -d /tmp/ipa-install.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 security cms -D -i "$PROFILE" > "$WORK/profile.plist"

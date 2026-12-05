@@ -14,7 +14,11 @@ READ_ERRORS = (OSError, ValueError, TypeError, OverflowError, ExpatError)
 
 def read_profile(path):
     with Path(path).open("rb") as stream:
-        profile = plistlib.load(stream)
+        try:
+            profile = plistlib.load(stream)
+        except AttributeError as error:
+            # Some Python versions leak AttributeError for malformed <date> tags.
+            raise ValueError("描述文件包含无法解析的 plist 日期或字段") from error
     if not isinstance(profile, dict):
         raise ValueError("描述文件内容不是字典")
     return profile
@@ -77,7 +81,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile", help="Decoded embedded.mobileprovision plist")
     parser.add_argument("--previous-profile", default="")
-    parser.add_argument("--refresh-mode", choices=("xcode", "existing"), default="existing")
+    parser.add_argument("--refresh-mode", choices=("xcode", "force", "existing"), default="existing")
     args = parser.parse_args()
     try:
         profile = read_profile(args.profile)
@@ -91,6 +95,7 @@ def main():
 
     now = dt.datetime.now(UTC)
     print("\n签名有效期（本次安装所用描述文件）")
+    print("描述文件 UUID：" + str(profile.get("UUID", "未知")))
     print("描述文件签发时间：" + local_time(created))
     print("描述文件到期时间：" + local_time(expires))
     print("签发至到期的有效期：" + duration(expires - created))
@@ -98,12 +103,14 @@ def main():
         print("当前状态：已过期，距到期已过去 " + duration(now - expires))
     else:
         print("当前剩余：" + duration(expires - now))
-    if args.refresh_mode == "xcode":
+    if args.refresh_mode == "force":
+        print("本次操作：已执行缓存刷新及 Xcode clean build；是否延长见下方比较。")
+    if args.refresh_mode in ("xcode", "force"):
         print(comparison(profile, expires, args.previous_profile))
     else:
         print("刷新结果：此入口复用现有签名资源，未请求 Xcode 更新描述文件。")
     print("重新签名不保证从现在重新计 7 天，以实际 ExpirationDate 为准。")
-    print("脚本没有后台自动续期；需要续期时请再次运行 install_ipa_auto.sh。")
+    print("脚本没有后台自动续期；需要主动刷新时运行 bash refresh_ipa_signing.sh。")
     return 0
 
 
