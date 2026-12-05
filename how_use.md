@@ -2,7 +2,7 @@
 
 仅用于可信且有授权的 IPA。连接并解锁 iPhone，在 Xcode 登录对应 Personal Team；安装 XcodeGen（`brew install xcodegen`）。
 
-## 家里电脑
+## 普通安装：家里电脑
 
 ```bash
 cd /Users/houjiaying/code/mac_app/vrPlay
@@ -10,7 +10,7 @@ git pull
 bash install_ipa_auto.sh
 ```
 
-## 公司电脑
+## 普通安装：公司电脑
 
 ```bash
 cd /Users/even/mine/anxiong/app/vrPlay
@@ -36,31 +36,35 @@ DEVICE=xiong bash install_ipa_auto.sh
 
 原有 `bash install_ipa.sh` 仍可在已准备好 `/tmp/vrplay_build` 签名资源时使用；多 IPA 需要指定路径。旧脚本可通过 `IDENTITY` 指定与描述文件匹配的证书。
 
-## 强制刷新签名
+## 强制刷新签名（推荐）
 
-公司电脑，给 `xiong` 这台 iPhone 刷新并重新安装：
+### 公司电脑（2026-12-05 真机验证通过）
+
+给 `xiong` 这台 iPhone 刷新并重新安装，直接使用已验证的硬件 UDID：
 
 ```bash
 cd /Users/even/mine/anxiong/app/vrPlay
 git pull --ff-only origin main
-DEVICE=xiong bash refresh_ipa_signing.sh
+DEVICE="00008110-00016DD90AD8401E" bash refresh_ipa_signing.sh
 ```
 
-家里电脑：
+出现 `是否继续 (yes/no)？` 时输入 `yes`。本次实测已成功安装 `com.anxiong.vrplay`，新描述文件自签发起有效 7 天：签发于 **2026-12-05 11:45:14**，到期时间由 **2026-12-06 16:58:55** 延长至 **2026-12-12 11:45:14**（以上均为 UTC+08:00）。这是本次验证记录，后续以每次运行末尾显示的实际日期为准。
+
+### 家里电脑（同一台 xiong 手机）
 
 ```bash
 cd /Users/houjiaying/code/mac_app/vrPlay
 git pull --ff-only origin main
-DEVICE=xiong bash refresh_ipa_signing.sh
+DEVICE="00008110-00016DD90AD8401E" bash refresh_ipa_signing.sh
 ```
 
-不指定 `DEVICE` 会列出设备并让你选择；也可以填 `devicectl` 显示的 Identifier。指定 IPA：
+以上硬件 UDID 属于 `xiong`，直接使用会跳过 CoreDevice 详情查询；换手机时需修改 `DEVICE`。不指定 `DEVICE` 会列出设备并让你选择；也可以填设备名称或 `devicectl` 显示的 Identifier。指定 IPA：
 
 ```bash
-DEVICE=xiong bash refresh_ipa_signing.sh "rPlayer_VR_&_3D_Video_Player_v8_1_2_blatant.ipa"
+DEVICE="00008110-00016DD90AD8401E" bash refresh_ipa_signing.sh "rPlayer_VR_&_3D_Video_Player_v8_1_2_blatant.ipa"
 ```
 
-等价入口：`DEVICE=xiong bash install_ipa_auto.sh --force-refresh`，或 `FORCE_REFRESH=1 DEVICE=xiong bash install_ipa_auto.sh`。
+等价入口：保留上述 `DEVICE`，把 `bash refresh_ipa_signing.sh` 换成 `bash install_ipa_auto.sh --force-refresh`；也支持通过 `FORCE_REFRESH=1` 启用强制刷新。
 
 如果设备详情查询没有响应，可以把 `DEVICE` 换成手机的**真实硬件 UDID**。硬件 UDID（新设备通常是 `8 位十六进制-16 位十六进制`）会直接用于构建和安装，跳过详情查询；`8-4-4-4-12` 格式的 CoreDevice Identifier 仍需要转换。可在 Xcode 的设备信息中查看，或手动运行 `xcrun devicectl list devices --columns UDID` 查看。
 
