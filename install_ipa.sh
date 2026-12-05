@@ -22,6 +22,8 @@ if [[ -z "$IPA" ]]; then
 fi
 [[ -f "$IPA" ]] || fail "找不到 IPA：$IPA"
 [[ -f "$PROFILE" && -f "$ENTITLEMENTS" ]] || fail "缺少签名资源，请先使用 Xcode 编译已有 VRPlay 工程"
+command -v python3 >/dev/null || fail "缺少 python3"
+[[ -f "$ROOT/scripts/signing_expiry.py" ]] || fail "缺少到期信息脚本，请完整更新仓库后重试"
 if [[ -z "$IDENTITY" ]]; then
     IDENTITY="$(security find-identity -v -p codesigning | awk '/Apple Development/ && !/CSSMERR/ && !found {found=1; print $2}')"
 fi
@@ -65,3 +67,12 @@ codesign --verify --deep --strict --verbose=4 "$APP"
 echo "[6/6] 安装"
 xcrun devicectl device install app --device "$DEVICE" "$APP"
 echo "安装成功：$BUNDLE_ID"
+# Read the exact profile embedded in the installed payload, after installation succeeds.
+if security cms -D -i "$APP/embedded.mobileprovision" > "$WORK/installed-profile.plist" && \
+    python3 -X utf8 "$ROOT/scripts/signing_expiry.py" "$WORK/installed-profile.plist" \
+      --previous-profile "${SIGNING_PROFILE_BEFORE:-}" \
+      --refresh-mode "${SIGNING_REFRESH_MODE:-existing}"; then
+    :
+else
+    echo "安装已成功，但无法读取签名到期信息；请勿将本次安装视为已续期七天。" >&2
+fi
