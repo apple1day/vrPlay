@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -30,7 +31,9 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import signal
 import sys
+import time
 
 root = Path(os.environ["VRPLAY_TEST_ROOT"])
 name = Path(sys.argv[0]).name
@@ -38,6 +41,11 @@ args = sys.argv[1:]
 mode = os.environ["VRPLAY_TEST_MODE"]
 cache_paths = [Path(p) for p in json.loads(os.environ["VRPLAY_TEST_CACHES"])]
 event = {"tool": name, "args": args}
+if name == "xcrun":
+    # Read the actual redirected stdout file at invocation time. A message only
+    # printed after the hanging query returns must not satisfy the regression.
+    output = root / "stdout.log"
+    event["progress_before_query"] = output.read_text() if output.exists() else ""
 if name == "xcodebuild":
     event["cached_profiles_present"] = [p.exists() for p in cache_paths]
 with (root / "events.jsonl").open("a") as log:
@@ -58,9 +66,24 @@ elif name == "codesign":
     if "--extract-certificates" in args:
         Path("codesign0").write_bytes(b"fixture signing certificate")
 elif name == "xcrun":
-    if args[:4] == ["devicectl", "device", "info", "details"]:
-        result = {"result": {"hardwareProperties": {"udid": os.environ["VRPLAY_TEST_UDID"]}}}
-        Path(args[args.index("--json-output") + 1]).write_text(json.dumps(result))
+    device = {
+        "identifier": "core-device-fixture-identifier",
+        "deviceProperties": {"name": "Fixture iPhone"},
+        "hardwareProperties": {
+            "udid": os.environ["VRPLAY_TEST_UDID"],
+            "deviceType": "iPhone", "platform": "iOS", "reality": "physical",
+        },
+        "connectionProperties": {"tunnelState": "connected", "pairingState": "paired"},
+    }
+    if args[:3] == ["devicectl", "list", "devices"]:
+        print("Fixture iPhone  " + os.environ["VRPLAY_TEST_UDID"])
+    elif args[:4] == ["devicectl", "device", "info", "details"]:
+        output = Path(args[args.index("--json-output") + 1])
+        if mode == "details_hang":
+            # A broken watchdog must still leave this test fixture bounded.
+            signal.alarm(7)
+            time.sleep(60)
+        output.write_text("{this is not valid JSON" if mode == "malformed_device_json" else json.dumps({"result": device}))
     else:
         sys.exit("Unexpected xcrun invocation")
 elif name == "xcodebuild":
@@ -95,7 +118,7 @@ python3 - <<'PY'
 import json, os
 from pathlib import Path
 with (Path(os.environ["VRPLAY_TEST_ROOT"]) / "events.jsonl").open("a") as log:
-    log.write(json.dumps({"tool": "install", "refresh_mode": os.environ.get("SIGNING_REFRESH_MODE")}) + "\n")
+    log.write(json.dumps({"tool": "install", "refresh_mode": os.environ.get("SIGNING_REFRESH_MODE"), "device": os.environ.get("DEVICE")}) + "\n")
 PY
 case "$VRPLAY_TEST_MODE" in
     cancel) echo "已取消安装"; exit 130 ;;
@@ -182,6 +205,7 @@ class InstallWorkflowTests(unittest.TestCase):
         })
         # An inherited force preference must not change an individual test case.
         self.env.pop("FORCE_REFRESH", None)
+        self.env.pop("DEVICE_QUERY_TIMEOUT", None)
 
     def run_installer(self, mode="success", force=True, wrapper=False, env_force=False):
         self.env["VRPLAY_TEST_MODE"] = mode
@@ -193,7 +217,14 @@ class InstallWorkflowTests(unittest.TestCase):
         if env_force:
             self.env["FORCE_REFRESH"] = "1"
         args.append(str(self.ipa))
-        return subprocess.run(args, env=self.env, input="yes\n", text=True, capture_output=True, timeout=30)
+        output_path = self.root / "stdout.log"
+        with output_path.open("w") as output:
+            result = subprocess.run(
+                args, env=self.env, input="yes\n", text=True,
+                stdout=output, stderr=subprocess.PIPE, timeout=30,
+            )
+        result.stdout = output_path.read_text()
+        return result
 
     def events(self):
         path = self.root / "events.jsonl"
@@ -297,6 +328,46 @@ class InstallWorkflowTests(unittest.TestCase):
         self.assertNotIn("安装成功", result.stdout)
         self.assertNotIn("签名有效期", result.stdout)
         self.assertEqual(self.events(), [], "Cancellation should not reach any signing or device tool")
+
+    def test_hanging_device_details_times_out_before_mutation_with_visible_progress(self):
+        self.env["DEVICE_QUERY_TIMEOUT"] = "1"
+        started = time.monotonic()
+        result = self.run_installer(mode="details_hang")
+        elapsed = time.monotonic() - started
+        self.assertEqual(result.returncode, 124, result.stdout + result.stderr)
+        self.assertLess(elapsed, 4.5, "Device query must be bounded by the configured watchdog")
+        self.assertRegex(result.stderr, "超时|超过.*秒")
+        details = next(
+            event for event in self.events()
+            if event["tool"] == "xcrun" and event["args"][:4] == ["devicectl", "device", "info", "details"]
+        )
+        self.assertRegex(details["progress_before_query"], "检查|设备")
+        self.assertFalse(any(event["tool"] in ("xcodebuild", "install") for event in self.events()))
+        for path in self.cache_paths:
+            self.assertEqual(path.read_bytes(), self.old)
+        self.assertFalse(list(self.fixture_home.rglob("manifest.json")))
+        self.assert_not_installed(result)
+
+    def test_explicit_hardware_udid_bypasses_device_queries_and_matches_install_target(self):
+        self.env["DEVICE"] = UDID
+        self.env["DEVICE_QUERY_TIMEOUT"] = "1"
+        result = self.run_installer(mode="details_hang")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any(event["tool"] == "xcrun" for event in self.events()))
+        build = self.build_event()
+        self.assertEqual(build["args"][build["args"].index("-destination") + 1], "platform=iOS,id=" + UDID)
+        self.assertEqual([event["device"] for event in self.events() if event["tool"] == "install"], [UDID])
+
+    def test_malformed_device_json_fails_clearly_before_cache_changes(self):
+        result = self.run_installer(mode="malformed_device_json")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertRegex(result.stderr, "JSON|解析|设备")
+        self.assertFalse(any(event["tool"] in ("xcodebuild", "install") for event in self.events()))
+        for path in self.cache_paths:
+            self.assertEqual(path.read_bytes(), self.old)
+        self.assertFalse(list(self.fixture_home.rglob("manifest.json")))
+        self.assert_not_installed(result)
 
 
 if __name__ == "__main__":

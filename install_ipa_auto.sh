@@ -8,6 +8,7 @@ BUILD="$DERIVED/Build/Products/Debug-iphoneos/VRPlay.app"
 ENTITLEMENTS="$DERIVED/Build/Intermediates.noindex/VRPlay.build/Debug-iphoneos/VRPlay.build/VRPlay.app.xcent"
 fail() { echo "错误：$*" >&2; exit 1; }
 FORCE_REFRESH="${FORCE_REFRESH:-0}"
+DEVICE_QUERY_TIMEOUT="${DEVICE_QUERY_TIMEOUT:-15}"
 IPA=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -16,6 +17,7 @@ while [[ $# -gt 0 ]]; do
             echo "用法：bash install_ipa_auto.sh [--force-refresh] [IPA 路径]"
             echo "强制刷新：bash refresh_ipa_signing.sh [IPA 路径]"
             echo "可设置 DEVICE、TEAM_ID、BUNDLE_ID、DERIVED；FORCE_REFRESH=1 等同 --force-refresh。"
+            echo "DEVICE 可直接填硬件 UDID 以跳过详情查询；DEVICE_QUERY_TIMEOUT 默认 15 秒。"
             exit 0 ;;
         --)
             shift
@@ -28,6 +30,7 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 [[ "$FORCE_REFRESH" == 0 || "$FORCE_REFRESH" == 1 ]] || fail "FORCE_REFRESH 只能为 0 或 1"
+echo "[1/5] 检查 IPA 与本机工具"
 if [[ -z "$IPA" ]]; then
     shopt -s nullglob
     files=("$ROOT"/*.ipa)
@@ -43,18 +46,26 @@ if [[ -z "$IPA" ]]; then
 fi
 [[ -n "$IPA" && -f "$IPA" ]] || fail "IPA 不存在"
 IPA="$(cd "$(dirname "$IPA")" && pwd)/$(basename "$IPA")"
-DEVICE="${DEVICE:-}"
-if [[ -z "$DEVICE" ]]; then
-    xcrun devicectl list devices
-    read -r -p "请输入 iPhone 设备名称或 Identifier：" DEVICE
-fi
-[[ -n "$DEVICE" ]] || fail "未指定设备"
+echo "IPA: $IPA"
 command -v xcodegen >/dev/null || fail "请先安装 XcodeGen：brew install xcodegen"
 command -v python3 >/dev/null || fail "缺少 python3"
 for tool in xcodebuild xcrun security codesign unzip; do
     command -v "$tool" >/dev/null || fail "缺少命令：$tool"
 done
-[[ -f "$ROOT/scripts/signing_expiry.py" && -f "$ROOT/scripts/refresh_profiles.py" ]] || fail "缺少签名辅助脚本，请完整更新仓库"
+[[ -f "$ROOT/scripts/signing_expiry.py" && -f "$ROOT/scripts/refresh_profiles.py" && -f "$ROOT/scripts/device_udid.py" ]] || fail "缺少签名辅助脚本，请完整更新仓库"
+DEVICE="${DEVICE:-}"
+if [[ -z "$DEVICE" ]]; then
+    if python3 -X utf8 "$ROOT/scripts/device_udid.py" --list --timeout "$DEVICE_QUERY_TIMEOUT"; then
+        :
+    else
+        QUERY_STATUS=$?
+        case "$QUERY_STATUS" in 130|143) exit "$QUERY_STATUS" ;; esac
+        echo "设备列表暂不可用，可以直接输入手机名称或硬件 UDID。" >&2
+    fi
+    read -r -p "请输入 iPhone 设备名称、Identifier 或硬件 UDID：" DEVICE
+fi
+[[ -n "$DEVICE" ]] || fail "未指定设备"
+echo "[2/5] 确认目标设备：${DEVICE}"
 CHECK="$(mktemp -d)"
 REFRESH_BACKUP_DIR=""
 INSTALL_SUCCEEDED=0
@@ -81,21 +92,19 @@ BUILD_ACTIONS=(build)
 if [[ "$FORCE_REFRESH" == 1 ]]; then
     # CoreDevice Identifier and the hardware UDID are not interchangeable.
     # Resolve the selected phone before moving any signing resources.
-    xcrun devicectl device info details --device "$DEVICE" --json-output "$CHECK/device.json" >/dev/null
-    DEVICE_UDID="$(python3 - "$CHECK/device.json" <<'PY'
-import json, re, sys
-from pathlib import Path
-device = json.loads(Path(sys.argv[1]).read_text())["result"]
-udid = device.get("hardwareProperties", {}).get("udid", "")
-if not re.fullmatch(r"[A-Fa-f0-9-]{16,64}", udid):
-    sys.exit("无法读取所选设备的真实 UDID；请解锁手机并确认已信任此 Mac。")
-print(udid)
-PY
-)"
+    if DEVICE_UDID="$(python3 -X utf8 "$ROOT/scripts/device_udid.py" \
+        --device "$DEVICE" --timeout "$DEVICE_QUERY_TIMEOUT")"; then
+        echo "目标设备 UDID：$DEVICE_UDID"
+    else
+        QUERY_STATUS=$?
+        echo "设备识别未完成，尚未修改签名缓存。" >&2
+        exit "$QUERY_STATUS"
+    fi
     DESTINATION="platform=iOS,id=${DEVICE_UDID}"
     BUILD_ACTIONS=(clean build)
     SIGNING_REFRESH_MODE=force
 fi
+echo "[3/5] 备份并准备本机签名资源"
 # Keep a read-only snapshot so a successful build is not mistaken for renewal.
 if [[ -f "$BUILD/embedded.mobileprovision" ]]; then
     if security cms -D -i "$BUILD/embedded.mobileprovision" > "$CHECK/previous-profile.plist"; then
@@ -124,6 +133,7 @@ if [[ "$FORCE_REFRESH" == 1 ]]; then
 else
     echo "允许 Xcode 按需更新描述文件；若复用旧文件，到期时间不会延长。"
 fi
+echo "[4/5] 使用 Xcode 编译并获取签名资源"
 xcodebuild -project VRPlay.xcodeproj -scheme VRPlay -configuration Debug \
   -destination "$DESTINATION" -derivedDataPath "$DERIVED" \
   -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
@@ -149,7 +159,8 @@ if p["Entitlements"]["application-identifier"] != sys.argv[3] + "." + sys.argv[4
     sys.exit("描述文件 App ID 不匹配")
 if sys.argv[3] not in p.get("TeamIdentifier", []):
     sys.exit("描述文件开发团队不匹配")
-if sys.argv[5] and sys.argv[5] not in p.get("ProvisionedDevices", []):
+device_ids = {value.lower() for value in p.get("ProvisionedDevices", []) if isinstance(value, str)}
+if sys.argv[5] and sys.argv[5].lower() not in device_ids:
     sys.exit("新描述文件不包含所选设备；请在 Xcode 中确认设备注册状态。")
 print(hashlib.sha1(cert).hexdigest().upper())
 PY
@@ -159,6 +170,7 @@ security find-identity -v -p codesigning | awk -v id="$IDENTITY" '$2==id && !/CS
 echo "匹配证书：$IDENTITY"
 echo "若提示免费签名 App 已达 3 个，请先备份并手动卸载不需要的 App；脚本不会自动删除。"
 echo "旧版 com.example.vrplay 与 com.anxiong.vrplay 是不同 App ID。"
+echo "[5/5] 重新签名并安装 IPA"
 SIGNING_PROFILE_BEFORE="$SIGNING_PROFILE_BEFORE" SIGNING_REFRESH_MODE="$SIGNING_REFRESH_MODE" \
   IDENTITY="$IDENTITY" DEVICE="$DEVICE" BUNDLE_ID="$BUNDLE_ID" BUILD="$BUILD" ENTITLEMENTS="$ENTITLEMENTS" \
   bash "$ROOT/install_ipa.sh" "$IPA"
