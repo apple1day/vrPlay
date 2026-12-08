@@ -67,6 +67,12 @@ codesign --verify --deep --strict --verbose=4 "$APP"
 echo "[6/6] 安装"
 xcrun devicectl device install app --device "$DEVICE" "$APP"
 echo "安装成功：$BUNDLE_ID"
+# Persist the exact final payload while it still exists, only after install.
+# A reporting failure must not turn a successful install into a failed renewal.
+if ! python3 -X utf8 "$ROOT/scripts/signing_receipt.py" record \
+    --app-key vrplay --app "$APP" --device "${SIGNING_DEVICE_ID:-$DEVICE}" --bundle-id "$BUNDLE_ID"; then
+    echo "安装已成功，但统一签名到期记录保存失败；请保留下方到期信息并稍后复核。" >&2
+fi
 # Read the exact profile embedded in the installed payload, after installation succeeds.
 if security cms -D -i "$APP/embedded.mobileprovision" > "$WORK/installed-profile.plist" && \
     python3 -X utf8 "$ROOT/scripts/signing_expiry.py" "$WORK/installed-profile.plist" \

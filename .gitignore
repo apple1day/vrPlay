@@ -8,3 +8,6 @@ build/
 /.ipa_work/
 /VRPlay/Info.plist
 ipa/
+__pycache__/
+*.pyc
+/signing-report*.json

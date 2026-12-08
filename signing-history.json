@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "app_key": "vrplay",
+      "bundle_id": "com.anxiong.vrplay",
+      "device_id": "00008110-00016DD90AD8401E",
+      "expires_at": "2026-12-12T03:45:14Z",
+      "recorded_at": "2026-12-05T03:48:12Z",
+      "source": "how_use.md：2026-12-05 公司电脑真机验证记录",
+      "note": "上次验证：2026-12-12 11:45:14 UTC+08:00 到期；这是历史信息，后续以成功安装回执为准。"
+    }
+  ]
+}
