@@ -1,6 +1,111 @@
-# IPA 一键安装使用说明
+# IPA 一键安装与统一签名到期检查
 
 仅用于可信且有授权的 IPA。连接并解锁 iPhone，在 Xcode 登录对应 Personal Team；安装 XcodeGen（`brew install xcodegen`）。
+
+## 三个 App 统一签名到期检查
+
+在本仓库运行一次，即可汇总 **vrPlay、NiceVideos、NiceVideos iOS 15 和 Cassette**。NiceVideos 两个版本使用不同的签名，分别显示；Cassette 的 Widget 也参与检查。
+
+公司电脑：
+
+```bash
+cd /Users/even/mine/anxiong/app/vrPlay
+sh check-app-signatures.sh
+```
+
+家里电脑：
+
+```bash
+cd /Users/houjiaying/code/mac_app/vrPlay
+sh check-app-signatures.sh
+```
+
+也可以在 Finder 双击 `check-app-signatures.command`，读完结果按回车关闭。脚本会显示精确到期日期、时区、剩余天/时/分、签名证据来源，以及最早到期的组件；当前未安装的版本可以用 `--only` 排除：
+
+```bash
+sh check-app-signatures.sh --only vrplay --only nice-ios --only cassette
+```
+
+**只执行检查，不构建、不重签、不安装、不移动任何描述文件，也不创建后台任务。** 读取历史回执不需要连接手机；要读取本地 `.app` 或 IPA 的签名，需要 macOS、Python 3.8+、`security`、`codesign` 和 `openssl`。不需要安装 Python 第三方库。
+
+### 提醒规则与证据
+
+| 日期范围 | 报告 |
+| --- | --- |
+| 超过 48 小时 | 未临近 |
+| 剩余 24–48 小时 | 建议续签 |
+| 剩余不超过 24 小时 | 尽快续签 |
+| 已到期（包括恰好到期） | 已到期 |
+| 缺少、损坏、历史日期或检查不完整 | 待复核，保留已知日期 |
+
+“到期”采用各主 App / 扩展内 `ExpirationDate` 与**实际签名证书** `NotAfter` 的最早值，作为开发签名的保守续签提醒。证书来自 `codesign --extract-certificates` 的实际 leaf；不会对 profile 允许的所有候选证书取最小值。JSON 保留两种日期及最早到期的组件，方便复查。
+
+证据优先级为：用户 `--app` 显式指定的产物 → 上次成功安装回执 → 已知构建目录的本地产物 → 仓库历史记录 → 未知。显式路径错误时直接报告错误，不会静默回退。相同 App 的不同设备/Bundle ID 分行展示；同一设备有多份本地产物时全部列出，**不会挑最晚到期的一份当作手机当前签名**。
+
+默认不读取描述文件缓存或桌面备份；它们可能对应已被替换的旧签名。也不会自动扫描仓库原始 IPA、`.ipa_work` 或任意临时目录。vrPlay 的持久 `~/Library/Caches/VRPlay/ipa-signing/.../VRPlay.app` 仅是获取签名资源的构建包，会单独说明，不能代表最终重签后安装的 IPA。
+
+vrPlay 在本仓库 `how_use.md` 留有 **2026-12-12 11:45:14（UTC+08:00）** 的实测历史到期日期，保存在 `signing-history.json`。没有更新证据时会显示这条记录并标注“待复核”；NiceVideos 和 Cassette 没有日期证据时显示“未知”。工具不会按安装时间加七天推算期限。
+
+### 安装成功后自动记录
+
+三个仓库配套更新后的续签脚本会在**安装命令成功后、临时包删除前**，把实际安装产物的元数据写入：
+
+```text
+~/Library/Application Support/AppSigningMonitor/
+```
+
+记录包括 App/设备标识、版本、UTC 安装时间、主 App 与扩展的 profile UUID/摘要、实际签名证书摘要和到期时间，不含私钥、证书原文或完整 profile。记录只在本机保存，文件权限为 `0600`；同 App / Bundle ID / 设备原子更新，不同设备互不覆盖。安装失败或取消不产生新回执，写入失败只警告，保留旧文件，不改变已成功安装的结果。
+
+请同时更新 `apple1day/nice` 和 `apple1day/cassette` 的配套脚本，后续正常续签就会自动产生回执；旧脚本产生的桌面 `manifest.json` / `signing-result.json` 不属于安装成功回执。只更新检查器不能追溯补造过去的安装记录。Cassette 的返回码 `2` 可能表示已安装但有效期未延长，这种情况仍会记录真实安装结果。
+
+回执只证明当时安装命令成功，**不等于实时从手机读回签名**。如果之后在 Xcode、另一台电脑或其他脚本里覆盖安装，需按最新安装重新核对；两台 Mac 的本地回执不会自动同步。NiceVideos/Cassette App 内的签名页可用于核对当前安装包。工具不查询证书吊销状态，也不保证 App 一定能够启动。
+
+### 常用参数
+
+提前三天提醒，只看指定手机：
+
+```bash
+sh check-app-signatures.sh --warn-hours 72 --device "00008110-00016DD90AD8401E"
+```
+
+设备按回执内保存的标识精确筛选，建议续签时使用硬件 UDID。普通 vrPlay 手动安装若用了设备名称，则记录该名称；后续可用同名筛选，或改用硬件 UDID 续签。
+
+指定本地产物（路径包含空格时保留引号）：
+
+```bash
+sh check-app-signatures.sh --only cassette \
+  --app "cassette=$HOME/Library/Developer/Xcode/DerivedData/Cassette-SignRefresh/Build/Products/Debug-iphoneos/Cassette.app"
+
+sh check-app-signatures.sh --only vrplay --app "vrplay=/完整路径/已重签.ipa"
+```
+
+自定义 Bundle ID 或增加项目搜索根目录：
+
+```bash
+sh check-app-signatures.sh --only nice-ios \
+  --app "nice-ios=/完整路径/NiceVideos.app" --bundle-id "nice-ios=你的.Bundle.ID"
+
+sh check-app-signatures.sh --root "/Users/even/mine/anxiong/app"
+```
+
+安装回执自动保留真实 Bundle ID，已有自定义 ID 回执无需手工覆盖；`--bundle-id` 也可以用于筛选指定 ID 的回执。
+
+导出 JSON，或仅用回执检查（适合另行接入自己的定时任务）：
+
+```bash
+sh check-app-signatures.sh --output "$HOME/Desktop/signing-report.json"
+sh check-app-signatures.sh --json --no-scan --no-history
+```
+
+默认只向终端输出，只有 `--output` 才另存报告。JSON 内含完整本机路径和目标设备标识，请按自己的本地记录保存。可用 `--state-dir` 指定检查目录；若所有续签入口也要改用相同目录，则在各入口设置 `SIGNING_MONITOR_DIR`。
+
+| 检查器退出码 | 含义 |
+| --- | --- |
+| `0` | 选中的对象都有完整安装记录，且均未进入预警期 |
+| `1` | 记录完整，但至少一项临近或已到期 |
+| `2` | 有未知、读取错误、历史日期或仅本地产物，需要复核；报告仍可含已到期项目 |
+
+官方依据：[Apple 个人开发者账号期限](https://developer.apple.com/help/account/basics/about-your-developer-account/)、[TN3125 描述文件与允许签名者](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)、[TN3161 实际签名证书及本地校验边界](https://developer.apple.com/documentation/technotes/tn3161-inside-code-signing-certificates)。该工具用于这三个 App 的开发签名，不能将其结果直接套用于 App Store 或 Developer ID 分发。
 
 ## 普通安装：家里电脑
 

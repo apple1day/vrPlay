@@ -172,6 +172,7 @@ echo "若提示免费签名 App 已达 3 个，请先备份并手动卸载不需
 echo "旧版 com.example.vrplay 与 com.anxiong.vrplay 是不同 App ID。"
 echo "[5/5] 重新签名并安装 IPA"
 SIGNING_PROFILE_BEFORE="$SIGNING_PROFILE_BEFORE" SIGNING_REFRESH_MODE="$SIGNING_REFRESH_MODE" \
+  SIGNING_DEVICE_ID="${DEVICE_UDID:-$DEVICE}" \
   IDENTITY="$IDENTITY" DEVICE="$DEVICE" BUNDLE_ID="$BUNDLE_ID" BUILD="$BUILD" ENTITLEMENTS="$ENTITLEMENTS" \
   bash "$ROOT/install_ipa.sh" "$IPA"
 INSTALL_SUCCEEDED=1
