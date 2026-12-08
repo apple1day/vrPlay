@@ -23,18 +23,18 @@ permissions:
 jobs:
   signing:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.9'
       - name: Check shell syntax
         run: |
           bash -n install_ipa.sh install_ipa_auto.sh refresh_ipa_signing.sh check-app-signatures.command
           sh -n check-app-signatures.sh
       - name: Exercise expiry and install failure scenarios
-        run: python3 -m unittest discover -s Tests -p 'test_*.py' -v
+        run: |
+          python3 --version
+          python3 -m unittest discover -s Tests -p 'test_*.py' -v
